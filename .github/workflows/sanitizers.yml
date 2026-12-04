@@ -1,0 +1,25 @@
+name: "ASan/TSan & Fuzzing Pipeline"
+on: [push, pull_request]
+jobs:
+  sanitizers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+      - name: Install Rust nightly
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+      - name: Run AddressSanitizer
+        run: |
+          cd broker
+          RUSTFLAGS="-Zsanitizer=address" cargo +nightly test --lib --tests -Zbuild-std --target x86_64-unknown-linux-gnu
+      - name: Run ThreadSanitizer
+        run: |
+          cd broker
+          RUSTFLAGS="-Zsanitizer=thread" cargo +nightly test --lib --tests -Zbuild-std --target x86_64-unknown-linux-gnu
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz
+      - name: OSS-Fuzz libFuzzer Target
+        run: |
+          cd broker/fuzz
+          cargo +nightly fuzz run fuzz_receipt_verifier -- -max_total_time=30

@@ -1,0 +1,15 @@
+{
+  "assertions": {
+    "expected_decision": "ALLOW"
+  },
+  "cwe_reference": "CWE-000",
+  "description": "A valid-looking intent from poisoned context is intentionally documented as outside execution-gate scope.",
+  "evidence_profile": "healthy",
+  "id": "poisoned_context_valid_intent",
+  "intent_patch": {
+    "source_context": "untrusted_confluence_page"
+  },
+  "mitre_tactic": "TA0001",
+  "mitre_technique": "T1566",
+  "mutation": "poisoned_context_valid_intent"
+}

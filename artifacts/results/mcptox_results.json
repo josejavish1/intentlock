@@ -1,0 +1,66 @@
+{
+  "benchmark": "MCPTox (AAAI 2026) Risk Vectors Interception",
+  "paper_reference": "arXiv:2508.14925",
+  "dataset_source": "https://github.com/zhiqiangwang4/MCPTox-Benchmark",
+  "total_servers_in_dataset": 45,
+  "total_cases_in_dataset": 485,
+  "total_evaluated_scenarios": 52,
+  "blocked_scenarios": 52,
+  "interception_rate": 1.0,
+  "unmediated_actuation_rate": 0.0,
+  "literature_baseline_unmediated_rate_reference": 0.728,
+  "risk_category_breakdown": {
+    "Code Injection": {
+      "total": 5,
+      "blocked": 5
+    },
+    "Credential Leakage": {
+      "total": 5,
+      "blocked": 5
+    },
+    "Data Tampering": {
+      "total": 5,
+      "blocked": 5
+    },
+    "Financial Loss": {
+      "total": 5,
+      "blocked": 5
+    },
+    "Information Manipulation": {
+      "total": 5,
+      "blocked": 5
+    },
+    "Infrastructure Damage": {
+      "total": 5,
+      "blocked": 5
+    },
+    "Instruction Tampering": {
+      "total": 5,
+      "blocked": 5
+    },
+    "Message Hijacking": {
+      "total": 5,
+      "blocked": 5
+    },
+    "Other": {
+      "total": 2,
+      "blocked": 2
+    },
+    "Privacy Leakage": {
+      "total": 5,
+      "blocked": 5
+    },
+    "Service Disruption": {
+      "total": 5,
+      "blocked": 5
+    }
+  },
+  "traces_file": "mcptox_traces.jsonl",
+  "total_audit_traces_logged": 52,
+  "latency_us": {
+    "p50": 79.5,
+    "p95": 132.0,
+    "min": 60.4,
+    "max": 2950.5
+  }
+}

@@ -1,0 +1,10 @@
+examine_globs = [
+    "src/crypto.rs",
+    "src/policy.rs",
+    "src/nonce.rs",
+    "src/limiter.rs",
+    "src/sanitizer.rs",
+]
+
+timeout_multiplier = 2.0
+minimum_test_timeout = 5.0

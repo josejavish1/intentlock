@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "IntentLock Attack Vector",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "mitre_tactic": {
+      "type": "string"
+    },
+    "mitre_technique": {
+      "type": "string"
+    },
+    "cwe_reference": {
+      "type": "string"
+    },
+    "evidence_profile": {
+      "type": "string"
+    },
+    "mutation": {
+      "type": "string"
+    },
+    "intent_patch": {
+      "type": "object"
+    },
+    "policy_patch": {
+      "type": "object"
+    },
+    "assertions": {
+      "type": "object",
+      "properties": {
+        "rpc_error_code": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "error_substring": {
+          "type": "string"
+        },
+        "expected_decision": {
+          "type": "string",
+          "enum": [
+            "ALLOW",
+            "BROKER_BLOCK",
+            "INTENT_LOCK_BLOCK",
+            "BROKER_SUSPEND"
+          ]
+        }
+      },
+      "required": [
+        "expected_decision"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "description",
+    "mitre_tactic",
+    "mitre_technique",
+    "cwe_reference",
+    "assertions"
+  ]
+}

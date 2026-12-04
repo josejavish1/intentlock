@@ -1,0 +1,25 @@
+# Build and Compilation Artifacts
+target/
+broker/target/
+*.pyc
+__pycache__/
+**/__pycache__/
+.pytest_cache/
+paper/*.aux
+paper/*.log
+paper/*.blg
+paper/*.bbl
+paper/*.out
+paper/main.pdf
+
+# Dynamic Runtime Outputs
+out/
+agentdojo_repo/
+
+# Environment and IDE
+.env
+.venv/
+.idea/
+.vscode/
+node_modules/
+package-lock.json

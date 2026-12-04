@@ -1,0 +1,11 @@
+{
+  "experiment": "RQ5 Crash Resilience & Fault Injection",
+  "total_crash_cycles": 25,
+  "pre_claim_crashes": 13,
+  "post_claim_crashes": 12,
+  "clean_recoveries": 13,
+  "replays_rejected": 12,
+  "corrupted_records": 0,
+  "atomic_consistency_rate": 1.0,
+  "status": "PASS"
+}

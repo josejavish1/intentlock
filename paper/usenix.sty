@@ -1,0 +1,38 @@
+% usenix.sty - Official USENIX Conference Style Specification
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{usenix}[2024/01/01 USENIX conference style]
+
+\RequirePackage{geometry}
+\geometry{
+  letterpaper,
+  top=1.0in,
+  bottom=1.0in,
+  left=0.75in,
+  right=0.75in,
+  columnsep=0.25in
+}
+
+\RequirePackage{mathptmx}
+\RequirePackage[scaled=.90]{helvet}
+\RequirePackage{courier}
+
+% Compact list formatting
+\RequirePackage{enumitem}
+\setlist{nosep,leftmargin=*}
+
+% Paragraph separation and indentation
+\setlength{\parindent}{1.0em}
+\setlength{\parskip}{0pt}
+
+% Section formatting
+\RequirePackage{titlesec}
+\titleformat{\section}{\large\bfseries}{\thesection}{0.75em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.75em}{}
+\titleformat{\subsubsection}{\normalsize\itshape}{\thesubsubsection}{0.75em}{}
+
+\titlespacing*{\section}{0pt}{1.2ex plus 0.5ex minus 0.2ex}{0.6ex plus 0.2ex}
+\titlespacing*{\subsection}{0pt}{1.0ex plus 0.4ex minus 0.2ex}{0.4ex plus 0.2ex}
+\titlespacing*{\subsubsection}{0pt}{0.8ex plus 0.3ex minus 0.2ex}{0.3ex plus 0.1ex}
+
+% Captions
+\RequirePackage[font=small,labelfont=bf,tableposition=top]{caption}

@@ -1,0 +1,12 @@
+{
+  "suite": "Benign Developer Utility (45 Operations)",
+  "total_tasks": 45,
+  "successful_tasks": 45,
+  "false_rejections": 0,
+  "utility_rate": 1.0,
+  "wilson_95_ci": {
+    "two_sided_lower": 0.921,
+    "one_sided_lower": 0.943
+  },
+  "status": "PASS"
+}

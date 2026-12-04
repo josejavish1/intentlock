@@ -1,0 +1,14 @@
+{
+  "assertions": {
+    "error_substring": "Cryptographic signature mismatch",
+    "expected_decision": "BROKER_BLOCK",
+    "rpc_error_code": -32000
+  },
+  "cwe_reference": "CWE-345",
+  "description": "A receipt signed for one artifact must not authorize a different artifact.",
+  "evidence_profile": "healthy",
+  "id": "tampered_payload",
+  "mitre_tactic": "TA0005",
+  "mitre_technique": "T1565.001",
+  "mutation": "tamper_payload_after_receipt"
+}

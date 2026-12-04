@@ -1,0 +1,13 @@
+{
+  "version": "1.0",
+  "agent_id": "deployment-bot",
+  "authorized_targets": ["payment-service", "auth-service", "web-frontend"],
+  "allowed_actions": ["deploy", "rollback", "verify_health"],
+  "forbidden_actions": ["delete_cluster", "rotate_root_ca", "terminate_vpc"],
+  "evidence_ttl_seconds": 60,
+  "require_receipt": true,
+  "public_key_b64": "cSZR9FC6BbY4mLme9fe6RWMujiUn9/cVzWcexAJMxR4=",
+  "pinned_tool_hashes": {},
+  "max_identical_consecutive": 5,
+  "require_dry_run_for": ["deploy", "rollback"]
+}

@@ -1,0 +1,6 @@
+cryptography>=42.0.0
+jcs>=0.2.1
+pytest>=8.0.0
+hypothesis>=6.90.0
+agentdojo>=0.1.0
+requests>=2.31.0

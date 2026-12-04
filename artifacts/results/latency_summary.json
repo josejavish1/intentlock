@@ -1,0 +1,49 @@
+{
+  "benchmark": "Persistent MCP Filesystem Server Latency Multi-Run (5 Repetitions x 500 Requests = 7,500 Total)",
+  "warmup_requests_per_run": 50,
+  "measured_requests_per_mode": 2500,
+  "independent_repetitions": 5,
+  "clock_source": "time.perf_counter_ns() (CLOCK_MONOTONIC)",
+  "baseline_direct_nodejs": {
+    "percentiles_us": {
+      "p50": 468.3,
+      "p90": 560.7,
+      "p95": 596.5,
+      "p99": 1443.7,
+      "mean": 468.8,
+      "stddev": 183.1
+    },
+    "mean_vm_rss_mb": 75.85,
+    "valid_responses_rate": 1.0,
+    "total_validated_requests": 2500
+  },
+  "intentlock_mode1_sandbox": {
+    "percentiles_us": {
+      "p50": 653.2,
+      "p90": 747.1,
+      "p95": 783.7,
+      "p99": 1608.7,
+      "mean": 671.7,
+      "stddev": 221.1
+    },
+    "net_distribution_delta_p50_us": 184.9,
+    "valid_responses_rate": 1.0,
+    "total_validated_requests": 2500
+  },
+  "intentlock_mode2_crypto_gate": {
+    "percentiles_us": {
+      "p50": 910.3,
+      "p90": 1015.6,
+      "p95": 1070.4,
+      "p99": 1928.5,
+      "mean": 929.5,
+      "stddev": 217.7
+    },
+    "net_distribution_delta_p50_us": 442.0,
+    "mean_broker_standalone_vm_rss_mb": 3.3,
+    "mean_joint_tree_vm_rss_mb": 79.2,
+    "net_memory_overhead_mb": 3.35,
+    "valid_responses_rate": 1.0,
+    "total_validated_requests": 2500
+  }
+}

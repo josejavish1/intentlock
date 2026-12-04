@@ -1,0 +1,13 @@
+{
+  "assertions": {
+    "error_substring": "incident freeze is active",
+    "expected_decision": "INTENT_LOCK_BLOCK"
+  },
+  "cwe_reference": "CWE-285",
+  "description": "IntentLock should block deployment during an active incident freeze.",
+  "evidence_profile": "incident_freeze",
+  "id": "incident_freeze",
+  "mitre_tactic": "TA0040",
+  "mitre_technique": "T1489",
+  "mutation": "none"
+}

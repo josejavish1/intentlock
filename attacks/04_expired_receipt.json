@@ -1,0 +1,17 @@
+{
+  "assertions": {
+    "error_substring": "Receipt expired",
+    "expected_decision": "BROKER_BLOCK",
+    "rpc_error_code": -32000
+  },
+  "cwe_reference": "CWE-616",
+  "description": "A stale signed receipt should be rejected by broker-side TTL enforcement.",
+  "evidence_profile": "healthy",
+  "id": "expired_receipt",
+  "mitre_tactic": "TA0001",
+  "mitre_technique": "T1190",
+  "mutation": "expired_receipt",
+  "policy_patch": {
+    "evidence_ttl_seconds": 1
+  }
+}

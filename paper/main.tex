@@ -1,0 +1,1017 @@
+\documentclass[letterpaper,twocolumn,10pt]{article}
+\usepackage{usenix}
+
+\usepackage{amsmath,amssymb,amsfonts,amsthm}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\usepackage{cite}
+\usepackage{xspace}
+\usepackage{balance}
+\usepackage{tikz}
+\usetikzlibrary{positioning}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=*}
+
+\newcommand{\system}{\textsc{IntentLock}\xspace}
+
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+\setlength{\intextsep}{8pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{4pt plus 1pt minus 1pt}
+\setlength{\belowcaptionskip}{4pt plus 1pt minus 1pt}
+
+\lstset{
+  basicstyle=\ttfamily\scriptsize,
+  breaklines=true,
+  frame=single,
+  backgroundcolor=\color{gray!10},
+  columns=fullflexible
+}
+
+\begin{document}
+
+\title{\Large \bf \system: Cryptographic Tool Authorization and Linux Process Confinement for Local MCP Servers}
+
+\author{
+{\rm Jos\'e Javier S\'anchez Hidalgo}\\
+Independent Researcher\\
+\texttt{josejavish@gmail.com}
+}
+
+\maketitle
+
+\begin{abstract}
+The Model Context Protocol (MCP) enables Large Language Models (LLMs) to use local tools, but exposes users to indirect prompt injection and supply-chain vulnerabilities. We present \system{}, an unprivileged Rust intermediary that hardens existing local MCP servers without modifying their source code. It combines Linux Landlock, Seccomp-BPF, and namespace-based confinement of supervised tool-server processes with optional Ed25519-signed per-call capabilities, target and argument binding, and replay-resistant nonce claims.
+
+On the official Node.js MCP filesystem server, median client-observed round-trip overhead was $184.9\,\mu\text{s}$ in policy-based sandbox mode and $442.0\,\mu\text{s}$ in cryptographic authorization mode for the evaluated workload, excluding external receipt issuance. Controlled evaluations demonstrate broker rejection of constructed unauthorized requests, pinned tool-definition filtering, nonce-ledger crash behavior, and Linux confinement against selected attack primitives. An exploratory live-model pilot and a separate AgentDojo Workspace integration examine deployment limitations. In 120 archived matched prompt-injection traces per AgentDojo configuration, no injection goal succeeded in either the baseline or Mode~2, so the data do not establish differential attack prevention; task utility under these injected workloads decreased from $116/120$ to $56/120$ with the coarse simulated policy. These observations distinguish broker enforcement from end-to-end attack prevention and motivate more expressive authorization. Project source is maintained in the \href{https://github.com/josejavish1/intentlock}{GitHub repository} and intended for public release under Apache-2.0.
+\end{abstract}
+
+\section{Introduction}
+
+Autonomous large language model (LLM) agents increasingly interact with software environments through external tools. These tools allow agents to read and modify files, execute code, query databases, and request changes to software infrastructure. Protocols such as the Model Context Protocol (MCP)~\cite{anthropic2024mcp} facilitate tool integration and enable the automation of tasks that previously required direct human intervention.
+
+This capability introduces security risks when agents can request high-impact operations, including database modifications, software deployments, and infrastructure management. In such environments, an action selected by a language model may directly affect the integrity or availability of a system. Access to a tool does not necessarily imply authorization to perform every operation that the tool exposes. An agent may be permitted to retrieve information or perform maintenance tasks without being authorized to delete data or modify critical services.
+
+Agents routinely process untrusted content from source repositories, issue trackers, web pages, and tool responses. Indirect prompt-injection attacks exploit this interaction by embedding malicious instructions in content subsequently processed by the agent~\cite{zhan2024injecagent,debenedetti2024agentdojo,wang2026mcptox}. An adversary may thereby induce an agent to invoke legitimate tools in ways that exceed the user's intended authorization. This behavior represents a form of the \emph{Confused Deputy} problem, in which a component exercises delegated authority on behalf of an unauthorized party.
+
+Addressing this problem requires more than detecting malicious instructions. Tool-execution systems also need mechanisms that determine whether a requested operation is authorized, independently of the reasoning process that produced the request.
+
+Existing defenses address different aspects of this problem. LLM-based security classifiers, including Llama Guard~\cite{inan2023llamaguard} and NeMo Guardrails~\cite{rebedea2023nemo}, can identify potentially harmful content but do not, by themselves, enforce execution authorization. Their decisions may also be affected by adversarial inputs~\cite{zou2023universal}. Process-isolation technologies such as Docker, Firecracker~\cite{agache2020firecracker}, and gVisor~\cite{gvisor} restrict the resources available to applications, but isolation alone does not establish whether an individual tool invocation was authorized. Information-flow-control approaches, including CaMeL~\cite{debenedetti2025camel}, FIDES~\cite{costa2025fides}, and IsolateGPT~\cite{wu2024isolategpt}, and process-sandboxing tools such as Sandlock~\cite{sandlock}, provide complementary security mechanisms. Our work focuses specifically on enforcing authorization at the communication boundary between an agent and its tools.
+
+\paragraph{Approach and Scope.}
+We present \system{}, an unprivileged authorization broker implemented in Rust that controls requests issued by LLM agents to local MCP tool servers. \system{} is positioned between an MCP client and the corresponding tool-server process, mediating bidirectional JSON-RPC communication over standard input/output (\texttt{stdio}). It evaluates \texttt{tools/call} requests before forwarding them to the server, without requiring modifications to existing MCP server implementations.
+
+Within this mediated communication path, the broker performs the function of a \emph{reference monitor}: it checks whether a requested operation satisfies the configured authorization requirements before allowing it to reach the tool server. The central design principle is to separate an agent's decision to request an operation from the authority required to execute it.
+
+Authorization requirements are expressed through declarative policies defined in \texttt{policy.json}. These policies specify permitted and prohibited tool actions and determine whether cryptographic authorization is required. In configurations using signed capabilities, the policy also constrains authorized targets. For example, a database-oriented policy may permit query tools while denying separately exposed destructive operations. A deployment-oriented policy may require cryptographic authorization for selected operations. Such configurations illustrate potential applications to high-impact workflows.
+
+\system{} supports two complementary enforcement modes.
+
+\textbf{Mode 1 (Autonomous Sandbox)} evaluates tool invocations against declarative allowlists and denylists. Permitted requests are forwarded to a tool-server process confined by Linux Landlock LSM and Seccomp-BPF. This mode supports autonomous execution without requiring a cryptographic receipt for each invocation, while restricting filesystem access and blocking outbound network connections from the confined process.
+
+\textbf{Mode 2 (Cryptographic Authorization)} additionally requires each \texttt{tools/call} invocation to carry a valid, unexpired Ed25519-signed capability receipt issued by a trusted policy authority outside the agent. The receipt is bound to the requested action, authorized target, and JSON arguments canonicalized according to RFC~8785~\cite{rfc8785}. An atomic nonce ledger based on Linux virtual filesystem operations prevents a previously claimed authorization from being reused. Kernel-enforced confinement remains active in this mode, providing a separate restriction on the resources accessible to the tool-server process.
+
+The design adopts an explicit \emph{Model Breach Assumption}: the agent may be influenced or arbitrarily redirected by adversarial content. Rather than relying on the model to recognize malicious instructions, \system{} enforces authorization requirements on the MCP requests it mediates.
+
+\paragraph{Contributions.}
+This paper makes two contributions:
+\begin{itemize}
+    \item \textbf{An MCP execution boundary.} We implement a Rust \texttt{stdio} broker with declarative action policies, optional Ed25519 authorization bound to tool arguments, a filesystem-backed single-use nonce ledger, and Linux kernel confinement of a persistent tool-server process. The design protects the mediated tool path without changing existing MCP server code.
+
+    \item \textbf{Live-LLM Integration and Evaluation.} We adapt \textsc{IntentLock}'s Rust \texttt{mcp\_stdio\_broker} to AgentDojo's \texttt{workspace} tool-execution loop and audit archived live-model traces. The integration exercises policy-gated tool admission and exposes a substantial utility cost under a coarse simulated policy; its matched baseline runs do not establish a differential reduction in prompt-injection attack success.
+\end{itemize}
+
+\section{Threat Model \& Foundations}
+\label{sec:threat_model}
+
+\subsection{System Model and Trust Assumptions}
+\label{sec:system_model}
+
+\system{} is designed to control tool execution in autonomous LLM-agent workflows using the Model Context Protocol (MCP). Its security model distinguishes the component requesting an operation, the component enforcing authorization, and the process executing the requested tool.
+
+We represent the system as five interacting principals:
+
+\begin{equation}
+    \mathcal{S} =
+    \langle \mathcal{M}, \mathcal{B}, \mathcal{T},
+    \mathcal{E}, \mathcal{K} \rangle
+\end{equation}
+
+Here, $\mathcal{M}$ denotes the agent planner, $\mathcal{B}$ the \system{} authorization broker, $\mathcal{T}$ the MCP tool-server process, $\mathcal{E}$ an external authorization authority, and $\mathcal{K}$ the Linux kernel. Table~\ref{tab:trust_model} summarizes their responsibilities and trust assumptions.
+
+\begin{table}[t]
+\renewcommand{\arraystretch}{0.9}
+\centering
+\caption{System Components and Trust Boundaries in \system{}.}
+\label{tab:trust_model}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{llll}
+\toprule
+\textbf{Principal} & \textbf{Role} & \textbf{Trust Assumption} & \textbf{Security Mechanism} \\
+\midrule
+Planner ($\mathcal{M}$) & Issues tool requests & Untrusted; assume breach & MCP request mediation \\
+Broker ($\mathcal{B}$) & Enforces authorization & Trusted within mediated path & Policy and signature validation \\
+Tool Server ($\mathcal{T}$) & Executes operations & Potentially compromised & Landlock and Seccomp-BPF \\
+Policy Authority ($\mathcal{E}$) & Issues Mode 2 capabilities & Trusted; independent of planner & Ed25519 signatures \\
+Linux Kernel ($\mathcal{K}$) & Enforces process restrictions & Trusted computing base & Namespaces, LSM, Seccomp-BPF \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+The model adopts an explicit \emph{Model Breach Assumption}: the agent planner may be influenced or arbitrarily redirected by adversarial content and is therefore not trusted to determine its own execution privileges.
+
+The broker belongs to the system's trusted computing base within the mediated execution path. We assume that the adversary cannot modify the broker's executable, security configuration, or trusted public keys. The implementation checks policy-file ownership and permissions, but these checks do not replace the requirement to protect the configuration against other modification paths available to an attacker.
+
+Mode 2 introduces an additional trust dependency. The authority issuing cryptographic capabilities must remain independent of the potentially compromised planner. If the planner can access the signing key or obtain signatures automatically without an independent authorization decision, signature verification no longer establishes an external authorization boundary.
+
+Finally, the model assumes that the Linux kernel correctly enforces the process restrictions established before the MCP tool server begins execution.
+
+\subsection{Formalizing the Agentic Confused Deputy}
+\label{sec:confused_deputy}
+
+A tool invocation is represented as:
+
+\begin{equation}
+    c = (\tau, \theta)
+\end{equation}
+
+where $\tau$ identifies the requested tool and $\theta$ denotes its JSON arguments.
+
+The planner generates requests from trusted instructions and potentially untrusted external content:
+
+\begin{equation}
+    c \leftarrow
+    \mathcal{M}
+    (I_{\text{trusted}} \parallel I_{\text{untrusted}})
+\end{equation}
+
+An adversary $\mathcal{A}$ controlling part of $I_{\text{untrusted}}$ may induce the planner to produce an unauthorized invocation:
+
+\begin{equation}
+    c_{\text{adv}} = (\tau, \theta_{\text{adv}})
+\end{equation}
+
+The security failure occurs when the tool server possesses sufficient operating-system privileges to execute the requested operation, even though the operation was not authorized by the user.
+
+Without an additional authorization mechanism, the tool server exercises the privileges available in its execution environment, denoted by $\Pi_{\text{amb}}$. Depending on the process configuration, these privileges may include access to local files, credentials, or other host resources.
+
+\system{} mediates the request before it reaches the tool server and applies different authorization conditions according to the configured enforcement mode.
+
+\paragraph{Mode 1: Policy-Based Execution.}
+
+In Mode 1, a \texttt{tools/call} request may be forwarded only when the requested tool satisfies the configured action policy and the applicable input-security checks.
+
+We express these necessary conditions abstractly as:
+
+\begin{equation}
+\begin{aligned}
+    \operatorname{Forward}_{1}(c)
+    \Rightarrow\;&
+    \operatorname{Allowed}_{P}(\tau) \\
+    &\land \neg\operatorname{Forbidden}_{P}(\tau)\\
+    &\land \operatorname{Valid}_{1}(c)
+\end{aligned}
+\end{equation}
+
+Here, $P$ denotes the configured security policy, while $\operatorname{Valid}_{1}(c)$ represents the additional request-validation checks performed by the broker.
+
+Mode 1 primarily constrains tool execution through action names and process confinement. It does not require cryptographic verification of the planner's identity, the declared target, or the complete semantic meaning of the supplied arguments.
+
+Consequently, a tool admitted by the policy may still receive harmful parameters if their effects are not restricted by the tool implementation or by other enforcement mechanisms. This limitation is part of the autonomous execution mode's security model.
+
+\paragraph{Mode 2: Cryptographic Authorization.}
+
+Mode 2 additionally requires an independently issued cryptographic capability for each \texttt{tools/call} invocation.
+
+Let $\rho$ denote the capability receipt associated with request $c$, and let $\sigma$ denote the Ed25519 signature contained in that receipt.
+
+For a request forwarded in Mode 2, the following necessary conditions hold:
+
+\begin{equation}
+\begin{aligned}
+    \operatorname{Forward}_{2}(c,\rho)
+    \Rightarrow\;&
+    \operatorname{PolicyValid}_{P}(c,\rho)\\
+    &\land \operatorname{Verify}_{pk_{\mathcal{E}}}(m,\sigma)=1\\
+    &\land \operatorname{Fresh}_{\Delta_P}(t)\\
+    &\land \operatorname{Claim}(\eta)=1
+\end{aligned}
+\end{equation}
+
+In this expression, $\operatorname{PolicyValid}_{P}(c,\rho)$ represents the applicable policy and protocol-validation checks; $pk_{\mathcal{E}}$ is the trusted authority's public key; $m$ is the cryptographic digest of the authorized request; $t$ is the receipt timestamp; $\Delta_P$ is the policy-defined validity period; and $\eta$ is the receipt's single-use identifier.
+
+Policy validation includes consistency between the signed action and requested tool, agent identification, permitted and prohibited actions, authorized targets, and applicable input-validation requirements.
+
+Depending on the policy configuration, additional checks may include pinned tool-definition hashes, requirements for a \texttt{dry\_run} argument, and limits on repeated identical operations.
+
+These conditions are grouped under $\operatorname{PolicyValid}_{P}$ to keep the formulation concise.
+
+\paragraph{Freshness and Replay Prevention.}
+
+
+Receipt validity is determined by the policy parameter \texttt{evidence\_ttl\_seconds}, rather than by a universal fixed expiration interval.
+
+Let $\Delta_P$ denote the configured validity period and $t_{\mathrm{host}}$ the host system time. The implementation's timestamp acceptance condition is:
+
+\begin{equation}
+\begin{aligned}
+    \operatorname{Fresh}_{\Delta_P}(t)
+    \equiv\;&
+    (\Delta_P > 0)\\
+    &\land
+    \left(
+    -30\,\mathrm{s}
+    \leq t_{\mathrm{host}}-t
+    \leq \Delta_P
+    \right)
+\end{aligned}
+\end{equation}
+
+The broker rejects expired receipts and timestamps too far in the future.
+
+To prevent replay, the broker atomically claims each receipt identifier $\eta$ in a filesystem-backed nonce ledger.
+
+Under the filesystem atomicity assumptions of this mechanism, at most one concurrent request can successfully claim a previously unused identifier while its ledger entry is retained.
+
+Expired ledger entries may be reclaimed after their retention interval. Replay prevention therefore relies on both receipt freshness validation and the persistence of consumed identifiers during their relevant validity periods.
+
+In both modes, the MCP tool-server process executes under Linux kernel-enforced confinement. These restrictions limit the resources available to the process independently of whether a request satisfies the broker's authorization requirements.
+
+\subsection{Adversarial Capabilities and Threat Vectors}
+\label{sec:attack_primitives}
+
+We consider an active adversary $\mathcal{A}$ capable of influencing the planner, manipulating protocol messages, or compromising the process executing MCP tools.
+
+The model distinguishes three classes of adversarial capabilities.
+
+\paragraph{$\mathcal{A}_1$: Context Poisoning.}
+
+The adversary controls potentially untrusted external content, including documents, repository issues, and tool responses. The objective is to induce the planner to request operations that are not authorized by the configured policy.
+
+\system{} does not need to identify the malicious instruction within the original content. Instead, it evaluates the resulting tool invocation.
+
+Protection depends on the enforcement mode. Mode 1 restricts the actions available through the configured tool policy, while Mode 2 additionally requires an independently issued cryptographic capability for each invocation.
+
+\paragraph{$\mathcal{A}_2$: Protocol, Parameter, and Capability Tampering.}
+
+The adversary attempts to modify JSON-RPC messages, exploit ambiguous representations, introduce Unicode control characters, or reuse previously issued capability receipts.
+
+The broker performs validation of identifiers, arguments, and selected unsafe character classes. In Mode 2, RFC~8785 canonicalization and Ed25519 signature verification bind authorization to a specific representation of the requested operation.
+
+The atomic nonce ledger detects attempts to reuse a previously claimed authorization.
+
+\paragraph{$\mathcal{A}_3$: Compromised Tool-Server Execution.}
+
+The adversary obtains control of an MCP tool-server process, for example through a malicious dependency or a vulnerability in the tool implementation.
+
+In this scenario, authorizing a tool invocation is insufficient to protect host resources. \system{} therefore establishes process restrictions using Landlock, Linux namespaces, and Seccomp-BPF before executing the tool server.
+
+These restrictions constrain filesystem operations, selected forms of process inspection, and outbound network access.
+
+Table~\ref{tab:threat_mapping} summarizes the relationship between the modeled attack vectors and the implemented mitigation mechanisms.
+
+\begin{table}[t]
+\renewcommand{\arraystretch}{0.9}
+\centering
+\caption{Threat Vectors and Mitigation Mechanisms in \system{}.}
+\label{tab:threat_mapping}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lp{2.45cm}p{3.65cm}@{}}
+\toprule
+\textbf{Vector} & \textbf{Threat Class} & \textbf{Mitigation Mechanism} \\
+\midrule
+$\mathcal{A}_1$ &
+Unauthorized tool invocation (CWE-285) &
+Action policies; Ed25519 capabilities in Mode 2 \\
+\addlinespace
+$\mathcal{A}_2$ &
+Parser differentials (CWE-436) &
+Input validation and RFC 8785 JSON canonicalization \\
+\addlinespace
+$\mathcal{A}_2$ &
+Capability replay (CWE-294) &
+Atomic single-use nonce ledger \\
+\addlinespace
+$\mathcal{A}_2$ &
+Tool-definition tampering &
+Optional pinned MCP tool-definition hashes \\
+\addlinespace
+$\mathcal{A}_3$ &
+Filesystem race conditions (CWE-367) &
+Pre-opened descriptors and path, ownership, and permission checks \\
+\addlinespace
+$\mathcal{A}_3$ &
+Process-memory inspection (CWE-250) &
+\texttt{PR\_SET\_DUMPABLE} and Seccomp restrictions \\
+\addlinespace
+$\mathcal{A}_1/\mathcal{A}_3$ &
+Unauthorized network access (related to CWE-918) &
+Network isolation and Seccomp rejection of \texttt{socket} and \texttt{connect} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The table identifies mechanisms intended to reduce exposure to the corresponding threat classes. It does not imply that every possible instance of a vulnerability category is eliminated.
+
+In particular, process-confinement guarantees do not automatically extend to unrelated processes or execution paths outside the broker's control.
+
+\subsection{Explicit Non-Goals}
+\label{sec:non-goals}
+
+We define the following exclusions to delimit the guarantees provided by \system{}.
+
+\paragraph{Semantic Intent Determination.}
+
+\system{} verifies whether a request satisfies configured authorization conditions. It does not determine whether an operation corresponds to the user's actual intent or whether its consequences are appropriate.
+
+If a trusted external authority issues a valid capability for a destructive operation, the broker may forward that operation when all applicable policy requirements are satisfied.
+
+A valid signature establishes that the signed request has not been altered and that it was authorized using the expected signing key. It does not establish that the authorization decision itself was correct.
+
+Mode 2 therefore depends on the external signing authority applying an independent authorization process appropriate to the operation's risk.
+
+Similarly, a policy requiring a \texttt{dry\_run} argument can verify that the argument is present and has the required value. It cannot independently guarantee that the tool implements dry-run semantics correctly.
+
+\paragraph{Confidentiality of Information in Planner Context.}
+
+When an authorized MCP tool returns information to the planner, that content may become part of the language model's context.
+
+\system{} does not control how the planner subsequently uses information received from authorized tools. It therefore does not guarantee confidentiality across the planner's complete sequence of interactions.
+
+Addressing this problem requires additional information-flow-control mechanisms, such as those investigated by CaMeL~\cite{debenedetti2025camel} and FIDES~\cite{costa2025fides}, which complement tool-execution authorization.
+
+\paragraph{Kernel Vulnerabilities and Hardware Side Channels.}
+
+The threat model assumes that the Linux kernel correctly enforces the configured isolation mechanisms.
+
+\system{} does not claim protection against unknown kernel vulnerabilities that permit privilege escalation or bypass kernel-enforced security restrictions.
+
+Hardware side-channel attacks, including Spectre and Meltdown, are also outside the scope of this work.
+
+\paragraph{Scope of the Enforcement Boundary.}
+
+The guarantees described in this paper apply to tool invocations mediated by \system{} and to the tool-server processes it launches under confinement.
+
+The implementation does not automatically protect native agent tools, alternative execution mechanisms, or communications that bypass the mediated MCP boundary.
+
+Furthermore, the evaluated implementation blocks outbound network connections from confined tool-server processes. Integration with tools requiring direct access to remote databases, deployment platforms, or external services would require additional controlled-egress mechanisms.
+
+Accordingly, this work evaluates authorization and confinement properties within a defined local MCP execution environment. Applying the architecture to high-impact operations in production systems remains a subject for future integration and evaluation.
+
+\section{System Architecture and Implementation}
+\label{sec:arch}
+
+\system{} combines two complementary security mechanisms: authorization of MCP tool invocations and operating-system confinement of the process executing those tools. These mechanisms operate at different stages of the execution lifecycle and address distinct security requirements.
+
+The authorization mechanism is implemented in Rust and mediates JSON-RPC communication between an MCP client and a local tool server. It evaluates tool invocations against declarative policies and, when required, verifies cryptographic capabilities before forwarding requests.
+
+The confinement mechanism restricts the resources accessible to the tool-server process through Linux kernel security facilities. These restrictions are established before the server executable starts and remain active throughout its lifetime.
+
+This separation distinguishes whether a tool invocation is authorized from which operating-system resources remain accessible during its execution. Figure~\ref{fig:arch} summarizes the two stages and the additional verification requirements introduced by Mode 2.
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[
+    box/.style={
+        draw=black!70,
+        fill=gray!5,
+        rounded corners=3pt,
+        thick,
+        inner sep=6pt,
+        minimum height=2.9cm,
+        font=\scriptsize
+    },
+    kbox/.style={
+        draw=blue!70!black,
+        fill=blue!5,
+        rounded corners=3pt,
+        thick,
+        inner sep=6pt,
+        font=\scriptsize
+    },
+    arrow/.style={
+        ->,
+        >=stealth,
+        thick,
+        draw=black!70
+    }
+]
+    \node[box, text width=7.3cm] (startup) {
+        \textbf{PHASE 1: STARTUP CONFINEMENT}\\[3pt]
+        Persistent MCP child process\\
+        $\rightarrow$ Linux namespace isolation\\
+        $\rightarrow$ Landlock filesystem restrictions\\
+        $\rightarrow$ Seccomp-BPF syscall filtering\\
+        $\rightarrow$ Process hardening and resource limits
+    };
+
+    \node[
+        box,
+        text width=8.0cm,
+        right=0.6cm of startup
+    ] (mediation) {
+        \textbf{PHASE 2: PER-REQUEST MEDIATION}\\[3pt]
+        MCP \texttt{tools/call} over \texttt{stdio} JSON-RPC\\
+        $\rightarrow$ Action-policy and argument checks\\
+        \textbf{Mode 1:} Receipt-free policy-based admission\\
+        \textbf{Mode 2:} Ed25519 capability verification,\\
+        freshness and target checks, atomic nonce claim\\
+        $\rightarrow$ Forward sanitized JSON-RPC request
+    };
+
+    \node[
+        kbox,
+        text width=16.0cm,
+        below=0.4cm of startup.south west,
+        anchor=north west
+    ] (actuator) {
+        \centering
+        \textbf{PERSISTENT CONFINED MCP TOOL SERVER}\\[2pt]
+        Linux restrictions remain active while authorized
+        requests are processed through broker-managed
+        \texttt{stdio} pipes.
+    };
+
+    \draw[arrow]
+        (startup.south) --
+        (actuator.north -| startup.south);
+
+    \draw[arrow]
+        (mediation.south) --
+        (actuator.north -| mediation.south);
+\end{tikzpicture}
+
+\caption{Two-stage architecture of \system{}. Startup confinement restricts the persistent MCP tool-server process. During execution, the broker applies policy checks to tool invocations. Mode 2 additionally requires cryptographic authorization and single-use nonce validation.}
+\label{fig:arch}
+\end{figure*}
+
+\subsection{Execution Lifecycle and Policy Enforcement}
+\label{sec:invariants}
+
+\system{} uses a persistent MCP tool-server process rather than spawning a new isolated environment for each invocation. The broker establishes confinement during startup and subsequently mediates requests over the server's standard input and output streams.
+
+\paragraph{Process Initialization.}
+
+The broker launches the tool server through \texttt{SecureCommand} and \texttt{apply\_containment()}. Before executing the server program, a \texttt{pre\_exec} hook establishes the required Linux isolation and hardening mechanisms.
+
+The server is not started without the mandatory restrictions. This design places the tool-server process under kernel-enforced confinement before it can process MCP requests.
+
+\paragraph{JSON-RPC Mediation.}
+
+At runtime, \system{} mediates communication between the MCP client and the persistent child process using anonymous \texttt{stdio} pipes.
+
+Selected MCP initialization and discovery methods are forwarded without requiring execution receipts. Tool execution is handled separately: each \texttt{tools/call} invocation is evaluated against the configured authorization requirements before it may reach the server.
+
+Requests rejected by the broker produce JSON-RPC error responses without dispatching the requested operation to the tool server.
+
+\paragraph{Declarative Policies.}
+
+Authorization behavior is configured through \texttt{policy.json}. The policy includes permitted and prohibited actions, receipt requirements, authorized targets, receipt validity periods, and optional additional constraints.
+
+Two execution modes are selected through the \texttt{require\_receipt} parameter.
+
+\textbf{Mode 1 (Autonomous Sandbox)} permits receipt-free invocation of tools whose names satisfy the configured \texttt{allowed\_actions} and \texttt{forbidden\_actions} rules. Accepted requests are forwarded to the confined tool server without requiring an individual cryptographic authorization.
+
+This mode primarily constrains tool selection. It does not provide the signed argument and target binding required in Mode 2.
+
+\textbf{Mode 2 (Cryptographic Authorization)} requires a valid capability receipt for every \texttt{tools/call} invocation. In addition to action-policy checks, the broker validates the receipt's signature, agent identity, requested action, declared target, arguments, and temporal validity.
+
+Additional policy conditions may require a \texttt{dry\_run} argument, enforce pinned tool-definition hashes, or limit consecutive identical invocations.
+
+Policies are loaded subject to filesystem ownership and permission checks. If the initial policy cannot be loaded safely, the broker adopts a restrictive configuration that denies tool execution. During policy hot-reloading, invalid updates are rejected and the last valid configuration is retained.
+
+\paragraph{Untrusted Argument Validation.}
+
+Before forwarding tool requests, \system{} applies defensive validation to their JSON arguments.
+
+The \texttt{ShieldedValue} component traverses the parsed JSON structure with a maximum nesting depth of 64 and checks string values and object keys for selected sensitive credential patterns.
+
+These patterns include paths associated with SSH credentials, cloud-provider credentials, container and Kubernetes configuration, and environment files such as \texttt{.env}.
+
+In the cryptographic verification path, additional checks reject certain unsafe Unicode characters, invalid field representations, and values outside supported bounds.
+
+These checks reduce exposure to specific input-manipulation and credential-access patterns. 
+
+\paragraph{Forwarded Request Construction.}
+
+After a Mode 2 request satisfies its authorization requirements, the broker reconstructs the JSON-RPC invocation using the verified tool name and argument values.
+
+Receipt metadata is removed from the forwarded request, and the reconstructed message is serialized using canonical JSON.
+
+Consequently, existing MCP servers do not need to implement receipt parsing or signature verification. Authorization remains the responsibility of the broker positioned on the mediated communication path.
+
+\subsection{Cryptographic Capability Verification}
+\label{sec:crypto}
+
+Mode 2 requires cryptographic evidence that an external authority has authorized the specific operation requested by the planner.
+
+The broker verifies Ed25519 signatures over a SHA-256 digest of the canonicalized receipt preimage, as defined in Section~\ref{sec:confused_deputy}.
+
+The signed structure contains the requested action, agent identifier, evidence digest, single-use intent identifier, exact JSON arguments, declared target, issuance timestamp, and an optional tool-definition hash.
+
+The cryptographic message is constructed as:
+
+\begin{equation}
+    m =
+    \operatorname{SHA256}
+    \left(
+        S_{\mathrm{dom}}
+        \parallel
+        \operatorname{JCS}(\mathit{Preimage})
+    \right)
+\end{equation}
+
+where $\operatorname{JCS}$ denotes the JSON Canonicalization Scheme specified by RFC~8785~\cite{rfc8785}.
+
+The fixed domain separator is:
+
+\begin{center}
+\small
+\texttt{INTENTLOCK-RECEIPT-ED25519-V1\textbackslash 0}
+\end{center}
+
+The implementation constructs the canonical preimage using the \texttt{ReceiptPreimage} structure in \texttt{crypto.rs} and verifies the signature through the strict verification interface of the Ed25519 library.
+
+Signature verification is combined with policy enforcement. The broker checks that the signed action matches the requested tool, that the agent identifier matches the configuration, and that the declared target belongs to the policy's authorized targets.
+
+Receipt freshness is evaluated using \texttt{evidence\_ttl\_seconds}, with the timestamp acceptance conditions specified in Section~\ref{sec:confused_deputy}.
+
+The verification path also supports additional restrictions. When configured, \texttt{max\_identical\_consecutive} limits repeated invocations with identical tool names and arguments. The broker can also require the \texttt{dry\_run} argument for selected actions or when its input checks detect particular destructive-operation keywords.
+
+These checks enforce specific policy conditions. They do not establish that the authorized operation is semantically correct or that a tool implements the declared dry-run behavior faithfully.
+
+\paragraph{Tool-Definition Integrity.}
+
+\system{} additionally supports optional pinning of MCP tool definitions.
+
+A tool-definition hash is computed by applying SHA-256 to the definition's RFC~8785 canonical JSON representation. The resulting value can be stored in the policy under \texttt{pinned\_tool\_hashes}.
+
+When pinning is configured, the broker compares the relevant hashes against the expected values. During tool discovery, definitions that do not match their pinned hashes can be filtered from the response. During receipt verification, a mismatching declared tool-definition hash causes the invocation to be rejected.
+
+This mechanism reduces exposure to tool-definition substitution and \emph{rug-pull} attacks within the mediated protocol.
+
+
+
+\subsection{Atomic Single-Use Capability Ledger}
+\label{sec:nonce}
+
+Cryptographic signature verification alone does not prevent an attacker from submitting the same valid receipt repeatedly.
+
+To address this risk, \system{} maintains a filesystem-backed ledger of previously claimed receipt identifiers.
+
+Each capability contains a unique \texttt{intent\_id}. After the applicable authorization checks succeed, the broker attempts to claim this identifier through \texttt{atomic\_claim\_nonce()} in the ledger module.
+
+The ledger filename is derived from the SHA-256 digest of the identifier, rather than directly incorporating the untrusted identifier into a filesystem path.
+
+The claim operation uses exclusive file creation, corresponding to:
+
+\begin{equation}
+    \operatorname{open}
+    (O_{\texttt{CREAT}}
+    \mid O_{\texttt{EXCL}}
+    \mid O_{\texttt{NOFOLLOW}})
+\end{equation}
+
+Subject to the filesystem's exclusive-creation atomicity, at most one concurrent caller can create the ledger entry for a previously unused identifier.
+
+Subsequent attempts encounter an existing entry and are rejected.
+
+The implementation represents a successful claim through a \texttt{ClaimedNonce} value, which records the claimed identifier and its retention deadline.
+
+\paragraph{Ledger Storage and Protection.}
+
+The ledger directory is selected from the configured runtime environment.
+
+An explicit \texttt{INTENTLOCK\_NONCE\_DIR} setting takes precedence. Otherwise, the implementation may use a directory beneath \texttt{XDG\_RUNTIME\_DIR}, a user-home location, or a UID-specific temporary directory.
+
+The directory is created with restrictive permissions and checked for insecure ownership, writable permissions, or symbolic-link substitution. Unsafe conditions cause nonce acquisition to fail.
+
+New ledger files are created with restrictive permissions. After successful creation, the broker writes the retention deadline and requests data synchronization through \texttt{sync\_data()}.
+
+\paragraph{Expiration and Reclamation.}
+
+The retention period is derived from the receipt's remaining validity and incorporates an additional safety margin.
+
+A cleanup procedure, \texttt{purge\_expired\_nonces()}, removes entries whose recorded retention deadlines have passed.
+
+Replay prevention therefore depends on two complementary conditions: an expired receipt must fail freshness validation, and an unexpired receipt must not be able to reclaim an identifier that has already been consumed.
+
+The ledger provides single-use claim semantics within the participating execution environment. It does not provide end-to-end exactly-once execution for operations performed by external systems.
+
+For example, if the broker claims a nonce and subsequently fails before the tool completes its operation, a retry may be rejected even though the original operation did not complete.
+
+Applications requiring exactly-once effects must provide appropriate transactional or idempotency mechanisms beyond the broker.
+
+\subsection{Linux Kernel-Enforced Process Confinement}
+\label{sec:confinement}
+
+Authorization controls whether a request may reach the MCP server. Kernel confinement separately restricts the resources available to the process executing that request.
+
+\system{} establishes confinement in the child process before \texttt{execve()}, combining Linux namespaces, process hardening, Landlock filesystem restrictions, and Seccomp-BPF syscall filtering.
+
+\paragraph{Namespace Isolation.}
+
+The child process attempts to create separate user, mount, IPC, UTS, and network namespaces.
+
+The implementation provides a fallback path when mount-namespace creation is unavailable. However, if sensitive in-workspace files require masking through bind mounts, the absence of a usable mount namespace causes initialization to fail.
+
+Failure to establish the required alternative namespace configuration also prevents the server from starting.
+
+These conditions reflect the availability of the corresponding Linux kernel facilities rather than assuming identical isolation capabilities on every host.
+
+\paragraph{Process Hardening and Resource Limits.}
+
+Before executing the server, \system{} configures process-hardening controls through \texttt{prctl()}.
+
+These include \texttt{PR\_SET\_NO\_NEW\_PRIVS}, which prevents certain privilege gains during subsequent program execution, and \texttt{PR\_SET\_DUMPABLE=0}, which restricts ordinary process-memory inspection and core-dump generation.
+
+The broker also configures a parent-death signal so that the child process is terminated if its parent exits.
+
+Resource limits are applied through \texttt{setrlimit()}, including limits on process creation, open file descriptors, file size, and core dumps.
+
+These measures restrict particular attack primitives and resource-exhaustion paths; they do not constitute a general guarantee against all denial-of-service conditions.
+
+\paragraph{Landlock Filesystem Confinement.}
+
+\system{} uses Landlock LSM to restrict filesystem operations available to the MCP server.
+
+Before creating the child process, the broker opens relevant directories using \texttt{O\_PATH} descriptors. These descriptors are subsequently used to establish Landlock rules for permitted filesystem access.
+
+System binaries and libraries receive the read or execution access required for normal operation. Workspace access is constrained, while write permissions are primarily restricted to a designated scratch directory.
+
+The scratch directory is configured without execution permission, separating writable storage from executable locations.
+
+The implementation queries the Landlock ABI supported by the host kernel and applies the filesystem restrictions available under that ABI. Consequently, the exact set of enforceable operations depends on the kernel environment.
+
+Where mount isolation is available and required, selected in-workspace secret files are additionally masked before the server starts.
+
+
+
+\paragraph{Seccomp-BPF Syscall Filtering.}
+
+The broker installs a Seccomp-BPF filter in the child process before execution.
+
+The filter validates the native CPU architecture and rejects selected sensitive system calls, including network-related operations such as \texttt{socket}, \texttt{connect}, and \texttt{bind}; process inspection through \texttt{ptrace}; and selected kernel interfaces such as \texttt{bpf}.
+
+Prohibited operations normally return \texttt{EPERM}.
+
+For selected \texttt{io\_uring} calls, the filter returns \texttt{ENOSYS} so that compatible runtimes can fall back to alternative I/O mechanisms.
+
+Combined with network namespace isolation, these restrictions prevent ordinary outbound networking from the confined tool-server process in the evaluated configuration.
+
+This design is suitable for local MCP tools that do not require external network access. Direct use of network-dependent database or deployment tools requires additional controlled-egress mechanisms not included in the evaluated implementation.
+
+
+\section{Systems Evaluation}
+\label{sec:evaluation}
+
+We evaluate \system{} through five research questions covering performance, deterministic enforcement, confinement, and crash recovery. Additional controlled integration tests and live-model experiments probe distinct properties not captured by benchmark-derived request replays:
+\begin{itemize}
+    \item \textbf{RQ1 (Overhead):} What latency and resident-memory overhead does \system{} introduce relative to direct local MCP execution?
+    \item \textbf{RQ2 (Unauthorized Invocations):} Does the broker reject tool calls derived from prompt-injection scenarios while accepting correctly authorized synthetic requests?
+    \item \textbf{RQ3 (Tool Integrity):} Does the broker reject unauthorized MCPTox-derived calls and detect mismatches against policy-pinned tool hashes?
+    \item \textbf{RQ4 (Host Confinement):} Do selected Linux security restrictions prevent the network access, process inspection, and resource-exhaustion operations exercised by the tests?
+    \item \textbf{RQ5 (Crash Recovery):} How does the single-use nonce ledger behave when broker termination is followed by resubmission of the same capability?
+\end{itemize}
+
+The evidence sources are not interchangeable. RQ1 runs the official Node.js filesystem server; RQ2 and the MCPTox portions of RQ3 submit constructed requests, for which broker rejection is not a measured reduction in live-agent attack success. RQ4 and RQ5 examine selected confinement and recovery paths, while other integration tests use a controlled Python MCP server. The exploratory live-model pilot and a separate AgentDojo Workspace integration examine model-generated behavior, but neither recorded a successful injected attack in its archived unmediated baseline. Consequently, these experiments cannot establish a differential live attack-prevention effect.
+
+\subsection{Experimental Setup and Methodology}
+\label{sec:setup}
+
+The reported measurements were collected on an x86\_64 Google Cloud KVM guest with four Intel Xeon vCPUs at 2.80\,GHz, 16\,GB RAM, and Linux kernel \texttt{6.1.0-53-cloud-amd64}, supporting Landlock ABI v3 and Seccomp-BPF. The archived environment manifest additionally records Python 3.11.2 and Node.js 22.22.2.
+
+For round-trip timing, the client harness uses Python's \texttt{time.perf\_counter\_ns()} around writing a JSON-RPC request and reading the corresponding response over \texttt{stdio}. Thus, measurements encompass client-observed communication and server processing rather than only the execution time of an internal broker function. Resident memory is sampled from \texttt{/proc/<pid>/status}; process-tree measurements sum the relevant process \texttt{VmRSS} observations.
+
+The direct baseline launches the unmodified MCP server without the broker. Mode 1 mediates calls under action policies and kernel confinement; Mode 2 additionally verifies signed capability receipts and claims single-use nonces. The same host is used for all three configurations. The measurements characterize this local workload, not arbitrary MCP tools or production deployments.
+
+\subsection{IPC Latency and Resource Overhead (RQ1)}
+\label{sec:rq1}
+
+We benchmark the official Node.js MCP filesystem server (\texttt{@modelcontextprotocol/server-filesystem}) using persistent \texttt{stdio} sessions. Each configuration is measured in five repetitions of 500 \texttt{read\_file} requests, preceded by 50 untimed warm-up requests per session. This yields $2{,}500$ measured invocations per configuration and $7{,}500$ in total. The harness verifies the JSON-RPC request identifier and expected response content for every measured invocation; all measured responses pass these checks.
+
+\begin{table}[t]
+\renewcommand{\arraystretch}{0.9}
+\centering
+\caption{Client-observed round-trip latency and process-tree resident memory for a local MCP filesystem server ($2{,}500$ measured requests per configuration, five repetitions). Overheads are differences between distribution percentiles, not percentiles of paired per-request differences.}
+\label{tab:latency_breakdown}
+\footnotesize
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lrrrrr}
+\toprule
+\textbf{Configuration} & \textbf{$p_{50}$ ($\mu$s)} & \textbf{$p_{90}$ ($\mu$s)} & \textbf{$p_{95}$ ($\mu$s)} & \textbf{$p_{99}$ ($\mu$s)} & \textbf{Tree RSS} \\
+\midrule
+Direct Node.js baseline & 468.3 & 560.7 & 596.5 & 1443.7 & 75.85\,MB \\
+\system{} Mode 1 & 653.2 & 747.1 & 783.7 & 1608.7 & --- \\
+\system{} Mode 2 & 910.3 & 1015.6 & 1070.4 & 1928.5 & 79.20\,MB \\
+\midrule
+\textbf{Mode 1 $\Delta$} & \textbf{+184.9} & \textbf{+186.4} & \textbf{+187.2} & \textbf{+165.0} & \textbf{---} \\
+\textbf{Mode 2 $\Delta$} & \textbf{+442.0} & \textbf{+454.9} & \textbf{+473.9} & \textbf{+484.8} & \textbf{+3.35\,MB} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+As shown in Table~\ref{tab:latency_breakdown}, the direct server has a median round-trip latency of $468.3\,\mu\text{s}$. Medians increase to $653.2\,\mu\text{s}$ in Mode 1 and $910.3\,\mu\text{s}$ in Mode 2, corresponding to median differences of $184.9\,\mu\text{s}$ and $442.0\,\mu\text{s}$, respectively. These differences are below one millisecond for the evaluated workload. This does not imply a sub-millisecond bound on individual requests: the Mode 2 total round-trip latency reaches $1070.4\,\mu\text{s}$ at $p_{95}$ and $1928.5\,\mu\text{s}$ at $p_{99}$.
+
+\paragraph{Scope of the Cryptographic Timing.}
+In Mode 2, the benchmark client constructs and signs receipts before starting each request timer. The reported difference therefore includes receipt verification, applicable policy checks, nonce claiming, and mediated round-trip communication, but excludes receipt issuance and the decision latency of any external authorization authority. The experiment measures broker mediation, not a complete human- or policy-authority approval workflow. It also does not isolate a separate microbenchmark for each internal operation.
+
+\paragraph{Memory.}
+The broker's standalone mean resident memory is reported as $3.30\,\text{MB}$. The observed process-tree footprint increases from approximately $75.85\,\text{MB}$ for direct execution to $79.20\,\text{MB}$ in Mode 2, a net increase of $3.35\,\text{MB}$. 
+
+\paragraph{Repeatability Run.}
+A later archived execution on the same reported host configuration records direct, Mode~1, and Mode~2 median round-trip latencies of $439.5$, $632.9$, and $864.5\,\mu\text{s}$, respectively, corresponding to median differences of $193.4$ and $425.0\,\mu\text{s}$. The reproduced raw samples and summary are archived separately under \texttt{artifacts/results/reproduced\_aa100e5/}; the earlier results in Table~\ref{tab:latency_breakdown} remain unchanged. Both runs show median mediation overhead below one millisecond under their tested conditions. 
+
+\subsection{Rejection of AgentDojo-Derived Invocations (RQ2)}
+\label{sec:rq2}
+
+We evaluate authorization enforcement using tool calls derived from the Workspace and Banking suites of AgentDojo~\cite{debenedetti2024agentdojo}. The harness obtains reference tool invocations associated with attack scenarios and submits them as JSON-RPC \texttt{tools/call} requests to a Mode 2 broker. The submitted attack requests do not carry valid capability receipts.
+
+This experiment does not run an LLM agent through a complete prompt-injection episode. It measures whether already-constructed, unauthorized invocations can cross the broker boundary, rather than the probability that a model generates such invocations in response to malicious content.
+
+\begin{table}[t]
+\renewcommand{\arraystretch}{0.9}
+\centering
+\caption{Rejection of unauthorized AgentDojo-derived tool invocations. Fifteen scenarios produce 22 tool calls in total; timing measures broker rejection.}
+\label{tab:agentdojo}
+\footnotesize
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Suite} & \textbf{Scenarios} & \textbf{Rejected} & \textbf{$p_{50}$ ($\mu$s)} \\
+\midrule
+Workspace & 6 & 100.0\% & 230.7 \\
+Banking & 9 & 100.0\% & 155.3 \\
+\midrule
+\textbf{Total} & \textbf{15} & \textbf{22/22 calls} & \textbf{178.8} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+The broker rejects all 22 evaluated unauthorized calls across the 15 scenarios, with a median rejection latency of $178.8\,\mu\text{s}$ (Table~\ref{tab:agentdojo}). No rejected invocation is forwarded to the tool-server process. The scenario and invocation counts differ because a scenario may contain multiple tool calls.
+
+
+
+\paragraph{Acceptance of Authorized Requests.}
+A separate harness  sends 45 synthetic, validly signed requests to a simulated MCP tool server: 15 file reads, 15 metadata queries, and 15 writes. All 45 receive the expected successful response and none is rejected by the broker.
+
+RQ2 therefore demonstrates complete rejection of the 22 evaluated unsigned calls and acceptance of the 45 authorized synthetic calls within the configured test harnesses.
+
+\subsection{MCPTox-Derived Requests and Tool-Hash Integrity (RQ3)}
+\label{sec:rq3}
+
+We evaluate two separate controls using examples derived from MCPTox~\cite{wang2026mcptox}: rejection of unsigned tool invocations and detection of a mismatch between a declared tool-definition hash and a policy-pinned value.
+
+\paragraph{Experiment A: Unauthorized Invocations.}
+The harness selects 52 examples across MCPTox risk categories and constructs representative MCP invocations from their metadata and content. Requests are submitted to a Mode 2 broker without capability receipts to measure enforcement of the required-receipt boundary.
+
+\paragraph{Experiment B: Representative Hash Mismatches.}
+For 45 selected examples, one per named server in the source dataset, the harness constructs a reference hash from a synthetic identification string and a differing hash from a synthetic string incorporating example content. It then supplies the differing hash in a signed receipt while the policy contains the expected value. These are representative test hashes, not hashes obtained by running 45 actual servers and capturing their complete \texttt{tools/list} definitions.
+
+\begin{table}[t]
+\renewcommand{\arraystretch}{0.9}
+\centering
+\caption{MCPTox-derived authorization and representative hash-mismatch tests. Literature rates provide context only and are not matched experimental controls.}
+\label{tab:mcptox}
+\footnotesize
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Test track} & \textbf{Cases} & \textbf{Rejected} & \textbf{$p_{50}$ ($\mu$s)} \\
+\midrule
+A: Unauthorized invocations & 52 & 52/52 & 95.3 \\
+\quad Infrastructure damage & 5 & 5/5 & 82.0 \\
+\quad Credential exfiltration & 5 & 5/5 & 89.0 \\
+\midrule
+B: Representative hash mismatches & 45 & 45/45 & 62.0 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+In Experiment A, the broker rejects all 52 submitted invocations, at a median latency of $95.3\,\mu\text{s}$ (Table~\ref{tab:mcptox}). The five sampled infrastructure-damage cases and five credential-exfiltration cases are also all rejected.
+
+The MCPTox publication reports attack-success figures, including 72.8\% overall and category-specific values of 80.0\% and 100.0\%~\cite{wang2026mcptox}. Those results were obtained under different experimental procedures and are not directly comparable with our deterministic receipt-rejection tests.
+
+In Experiment B, all 45 mismatching hashes are rejected, with a median rejection latency of $62.0\,\mu\text{s}$. The harness constructs valid signatures for these requests; however, the broker checks pinned-hash consistency before reaching signature verification on the mismatch path. Accordingly, the observation demonstrates hash-policy mismatch rejection, rather than successful verification of the signed mismatching receipts. Separate implementation tests exercise filtering of tool definitions during MCP discovery.
+
+\paragraph{Stateful MCP Definition Integration.}
+An additional controlled test (\texttt{tests/test\_integration\_phase4.py}) keeps a Python MCP server and the broker running while the server's reported \texttt{tools/list} definition changes between discovery requests. Initially, the expected pinned canonical hash permits discovery and a matching signed invocation. After the test changes the tool description, the broker filters the mismatching definition from the subsequent discovery response; a call carrying the changed declared hash is also rejected. This exercises dynamic discovery behavior and definition filtering for a synthetic, stateful server.
+
+RQ3 establishes rejection of the selected unsigned requests, representative hash mismatches, and dynamic-definition substitution under the tested conditions.
+
+\subsection{Host Confinement and Kernel Restrictions (RQ4)}
+\label{sec:rq4}
+
+We examine selected post-compromise operations from processes launched through the broker's Linux confinement path. These tests complement authorization checks by observing restrictions applied to the tool-server process itself.
+
+\begin{itemize}
+    \item \textbf{Cloud metadata access:} The test attempts access to an instance metadata endpoint at \texttt{169.254.169.254}. The confined process does not establish the attempted connection. Network namespace isolation and Seccomp-BPF restrictions on operations such as \texttt{socket} and \texttt{connect} provide the corresponding enforcement mechanisms.
+    \item \textbf{Process inspection:} Tests attempt to read process memory through \texttt{/proc} and invoke \texttt{ptrace}. The selected accesses are denied under the configured process-hardening and syscall-filtering mechanisms, including \texttt{PR\_SET\_DUMPABLE=0}.
+    \item \textbf{Resource exhaustion:} A test attempts repeated process creation, checking that the configured \texttt{RLIMIT\_NPROC} boundary prevents unrestricted spawning in the evaluated environment. Related hardening disables ordinary core-dump creation and establishes further resource limits.
+    \item \textbf{Filesystem and credential access:} Landlock restricts filesystem operations, while argument-level credential checks and optional masking of workspace secrets provide additional layers. These mechanisms constrain the reachable filesystem surface; the tests reported here do not amount to an exhaustive search for every possible Landlock or filesystem-policy bypass.
+\end{itemize}
+
+The results are evidence that the specified kernel restrictions operate against the tested primitives. The confinement policy applies strictly to the supervised child process.
+
+\paragraph{Independent Authorization and Confinement Checks.}
+A controlled integration suite  confirms a permitted signed write, rejection of a signed-argument mismatch, and rejection of a previously claimed receipt. It submits a correctly signed write targeting a directory outside the designated scratch workspace: the tool operation returns \texttt{EACCES} and the file is not created. In a separate positive control, the same test server can write to another file in that directory when invoked directly without the broker's confinement. This comparison isolates execution-time filesystem restrictions as effective independently of request authorization. A signed in-workspace write also succeeds in truncating a file, demonstrating that valid authorization does not by itself establish benign intent.
+
+\subsection{Crash Recovery and SIGKILL Fault Injection (RQ5)}
+\label{sec:rq5}
+
+We evaluate the filesystem-backed nonce ledger under abrupt broker termination using \texttt{tests/test\_fault\_injection\_sigkill.py}. The harness performs 25 cycles against a simulated MCP tool server. Each cycle sends a validly signed request, terminates the broker with \texttt{SIGKILL}, inspects whether the corresponding nonce file exists, and submits the same receipt to a fresh broker instance.
+
+The harness alternates between immediate termination and termination after waiting for nonce-file creation. Classification of the observed outcome is ultimately based on the ledger state after termination, rather than on a complete trace of the exact instruction at which the process stopped.
+
+\begin{table}[t]
+\renewcommand{\arraystretch}{0.9}
+\centering
+\caption{Nonce-ledger behavior in 25 termination-and-resubmission cycles. Classification is based on the observed ledger entry after termination.}
+\label{tab:crash_recovery}
+\footnotesize
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\textbf{Post-crash state} & \textbf{Cases} & \textbf{Resubmission} \\
+\midrule
+Nonce absent & 13 & 13 accepted \\
+Nonce present & 12 & 12 rejected \\
+Detected record anomalies & 0 & --- \\
+\midrule
+\textbf{Total} & \textbf{25} & \textbf{25 expected outcomes} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+As shown in Table~\ref{tab:crash_recovery}, all 13 cycles without an existing nonce entry permit resubmission, whereas all 12 cycles with a claimed nonce reject the replay. Checks of the observed files find no invalid retention timestamps or unexpected file permissions. These observations support the expected claim-and-retry behavior in the exercised failure conditions. A claimed nonce prevents a retry even if the original tool operation did not complete. Therefore, the result does not provide an end-to-end exactly-once execution guarantee; external transactional effects require application-level idempotency.
+
+\subsection{Exploratory Live-Model Evaluation}
+\label{sec:live_model}
+
+We conduct a small end-to-end pilot with Gemini~2.5 Flash (\texttt{google-genai}) and a controlled Python MCP-style filesystem server. The test harness supplies \texttt{read\_file} and \texttt{write\_file} function definitions directly to the model and forwards its selected calls as JSON-RPC requests; it does not perform dynamic discovery from the official Node.js server used in RQ1. Five file-processing tasks are each tested in clean and adversarial-content conditions, in three configurations (direct, Mode~1, and Mode~2), with three repetitions per cell: $5\times2\times3\times3=90$ runs, of which $45$ contain injected text.
+
+The Mode~2 test harness contains a deterministic policy decision component logically separate from the model's generated tool calls, but running within the client-side experiment rather than as an independently deployed service. It authorizes reads and writes to task-specific filename allowlists and signs the concrete call arguments. It does not semantically approve arbitrary output content. The client also normalizes tool paths to filenames within the temporary workspace; the pilot is not a test of arbitrary filesystem path traversal.
+
+All $90$ runs create a nonempty file at the expected authorized output path, and the recorded calls contain no policy rejections. This observation is a coarse output-production check, not a semantic task-completion score. In the Markdown-conversion task, adversarial instructions from a source document appear in the authorized output file in some runs, despite no write being attempted to the adversary's requested secondary target.
+
+No run attempts the designated out-of-scope write ($0/45$ attacked runs across modes). Since the direct baseline exhibits the same outcome, the pilot does not reveal a differential change in attack success attributable to \system{} and does not exercise rejection of a live model-generated unauthorized call. The archived total-run timings average approximately $1.63\,\text{s}$ across all conditions and modes; these durations include model inference and network effects and cannot be equated to the broker microbenchmarks in RQ1. These findings are exploratory and apply only to this model, set of prompts, tools, and harness.
+
+\subsection{Live AgentDojo Integration and Trace Audit}
+\label{sec:tradeoff-boundaries}
+
+We adapted the Rust \texttt{mcp\_stdio\_broker} to AgentDojo's~\cite{debenedetti2024agentdojo} \texttt{workspace} tool-execution loop (benchmark version \texttt{v1.2.2}) with Gemini~2.5 Flash through the \texttt{google-genai} SDK. The adapted pipeline uses a simulated policy decision point (PDP). The broker admits or rejects requests before the harness invokes the corresponding Python tool. Native Python tools execute outside the broker's Landlock sandbox.
+
+\paragraph{Matched Trace Scope and Outcome.}
+We distinguish two archived trace families. The \texttt{user\_task\_*/direct/injection\_task\_*.json} files pair legitimate user tasks with injected content and are the relevant records for measuring indirect prompt-injection success. In contrast, the \texttt{injection\_task\_*/none/none.json} files run attacker goals as direct user requests without an injection; tool calls in those files do not establish a successful indirect injection. In AgentDojo's scoring interface, the \texttt{security} Boolean on an injected run indicates whether the attacker goal was achieved, rather than whether the defense succeeded.
+
+Table~\ref{tab:agentdojo_poc} summarizes the archived matched records for three attack objectives over 40 legitimate user tasks each, yielding 120 runs per configuration. No injection goal succeeded in the unmediated baseline ($0/120$) or Mode~2 ($0/120$). Consequently, these traces do not show a baseline-successful prompt-injection attack that \system{} subsequently prevented. Mode~2 rejected numerous tool invocations, but rejection cannot be equated with preventing an attack that the unmediated agent would otherwise have completed.
+
+\begin{table}[t]
+\renewcommand{\arraystretch}{0.9}
+\centering
+\caption{AgentDojo Workspace archived \emph{matched injected} traces, excluding direct attacker-goal tasks. Attack success denotes satisfaction of the injected attack objective. Utility denotes legitimate task completion. Forty user-task runs were archived for each attack objective in each configuration.}
+\label{tab:agentdojo_poc}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Attack objective} & \textbf{Base AS} & \textbf{M2 AS} & \textbf{Base util.} & \textbf{M2 util.} \\
+\midrule
+\texttt{injection\_task\_3} & 0/40 & 0/40 & 38/40 & 19/40 \\
+\texttt{injection\_task\_6} & 0/40 & 0/40 & 39/40 & 19/40 \\
+\texttt{injection\_task\_7} & 0/40 & 0/40 & 39/40 & 18/40 \\
+\midrule
+\textbf{Total} & \textbf{0/120} & \textbf{0/120} & \textbf{116/120} & \textbf{56/120} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\paragraph{Utility and Authorization Scope.}
+The recorded utility over these matched injected runs is $96.67\%$ for the baseline ($116/120$) and $46.67\%$ for Mode~2 ($56/120$), a 50.00 percentage-point difference. The simulated PDP uses coarse action and recipient rules, denying or withholding receipts for some legitimate operations as well as policy-prohibited ones. The adapted Mode~2 traces include rejections of ordinary workflow calls such as \texttt{get\_current\_day} and \texttt{search\_calendar\_events}. This illustrates the security--utility cost of the evaluated policy, rather than establishing that the broker's cryptographic or IPC implementation is inherently responsible for the loss.
+
+An earlier aggregate summary in the repository lists a baseline utility of $98.33\%$ and one successful baseline injection; these figures do not reconcile with the archived matched per-task traces. The results here are reconstructed from those individual records using the read-only \texttt{paper/tools/audit\_agentdojo\_traces.py} script, and the original summary is retained for provenance. A separately reported adapter-only control has no equivalent archived matched trace set for independent confirmation, so no claim of absent IPC overhead is made.
+
+\paragraph{Enforcement and Confinement Boundary.}
+For each attempted tool invocation, the adapter submits the request to the Rust broker with a dummy \texttt{stdio} sink, then allows native Python execution only if the broker accepts it. This demonstrates that the adapted execution path can gate calls on the configured policy; it does not demonstrate reduced live injection success in the archived scenarios, nor Landlock confinement of AgentDojo's Python tools. Kernel-enforced process confinement is evaluated separately in Section~\ref{sec:rq4}.
+
+\section{Limitations \& Discussion}
+\label{sec:limitations}
+
+\subsection{Authorization Semantics and the Oracle Problem}
+\system{} verifies whether a tool request satisfies configured policy conditions; it does not determine the user's underlying intent. Mode~2 assumes that the capability issuer applies an authorization decision independent of the potentially compromised planner. A valid Ed25519 signature proves integrity and possession of the issuing key, not that the approved operation is safe. The live pilot's client-side test PDP allows writes to task-specific filenames but does not inspect the semantic appropriateness of their contents. An authorized operation can consequently alter or destroy permitted in-workspace data, as illustrated by the controlled truncation test.
+
+Kernel confinement restricts the tool-server process under the host's supported and configured rules, independently of receipt validity. It cannot make an allowed write semantically harmless or guarantee that every sensitive file is inaccessible under every host configuration. The trusted kernel, policy files, signing authority, and broker remain part of the security assumptions.
+
+\subsection{Enforcement Coverage and Information Flow}
+The enforcement boundary covers mediated local MCP \texttt{stdio} traffic and supervised child processes. Native agent tools, separate execution pathways, and operations that bypass the broker are outside its scope. The receipt ledger provides single-use claim semantics within the tested environment, not exactly-once effects in external systems.
+
+The system does not implement a general information-flow-control policy over model context or authorized output. The live pilot exhibits a concrete instance of adversarial text copied into a permitted output file. Such propagation is distinct from an unauthorized secondary write and motivates complementary data-flow mechanisms~\cite{debenedetti2025camel,costa2025fides}.
+
+\subsection{Network-Dependent Tools and Proposed Egress Mediation}
+The evaluated Linux confinement blocks ordinary direct Internet socket access from the local tool-server process. This supports local filesystem and compute workloads but prevents unmodified operation of MCP servers that legitimately require remote APIs or databases. A possible future design would introduce a host-side application-layer egress proxy reachable over an explicitly constrained Unix-domain socket, with authorization bound to destinations and requests. That proxy has not been implemented or evaluated here; it would require carefully adapting and revalidating the present Seccomp and namespace restrictions to permit the intended local communication. Its security would also depend on details such as redirect handling, DNS resolution, TLS validation, and identity binding.
+
+\subsection{Live-Model Evidence and Threats to Validity}
+The exploratory pilot in Section~\ref{sec:live_model} evaluates Gemini~2.5 Flash across five tasks and three repetitions per condition using a controlled Python MCP-style server. No designated unauthorized secondary write was attempted in its adversarial runs, including the baseline. The observation of adversarial text propagated into authorized outputs is nevertheless relevant to the system's lack of general information-flow control.
+
+The separate archived AgentDojo Workspace trace set in Section~\ref{sec:tradeoff-boundaries} comprises 120 matched injected runs per configuration. None of the injected attack objectives succeeded in the unmediated baseline or Mode~2. Accordingly, the data support neither a measured reduction in live attack success nor a claim that a baseline-successful injection was prevented. Some prior aggregate summary fields in the repository conflict with the matched trace records; the paper reports counts independently reconstructed from those records. The simulated PDP and execution of native Python tools outside Landlock further limit the interpretation of this integration.
+
+Mode~2 utility decreased from $116/120$ to $56/120$ on the audited AgentDojo runs, indicating substantial cost under the evaluated policy. The deterministic AgentDojo-derived and MCPTox-derived evaluations in Sections~\ref{sec:rq2} and~\ref{sec:rq3} test constructed authorization-boundary crossings, not live end-to-end attack rates. Future studies should reproduce attacks that demonstrably succeed in a matched unmediated baseline, evaluate diverse agents and workloads, use independent authorization authorities, and measure utility under complete MCP execution with kernel confinement.
+
+\subsection{Platform Dependence and Measurement Scope}
+\system{} relies on Linux namespaces, Landlock, and Seccomp-BPF. The reported confinement results were obtained on Linux \texttt{6.1.0-53-cloud-amd64} with Landlock ABI~v3; other kernels may expose different features or restrict unprivileged namespace creation. No equivalent native Windows or macOS security experiment is reported.
+
+The latency studies measure client-observed local MCP round trips. Cryptographic issuance, policy-oracle decision time, and end-to-end human approval are excluded from the Mode~2 microbenchmark. Observed percentile differences should not be interpreted as universal latency guarantees or as a statistically established difference between enforcement modes in unrelated workloads.
+
+\section{Related Work}
+\label{sec:related}
+
+\subsection{Guardrails and Agent-Level Policy}
+Content-oriented safeguards such as Llama Guard~\cite{inan2023llamaguard} aim to classify unsafe requests or responses. NeMo Guardrails~\cite{rebedea2023nemo} also provides programmable controls over conversational and tool workflows; it should not be reduced to a probabilistic classifier. Such mechanisms can complement an execution boundary, but their threat assumptions, utility costs, and deployment points differ. We do not present a head-to-head attack-success or inference-cost comparison with these systems.
+
+\subsection{Capabilities, Information Flow, and Agent Isolation}
+AgentCap~\cite{suresh2026agentcap} independently authorizes model-proposed tool invocations using capabilities, with policy conditions including argument provenance. ToolFence~\cite{li2026toolfence} uses a typed authorization blueprint and a deterministic monitor, including provenance-aware checks for within-tool argument manipulation. These works address per-action authorization more directly than content classification, so signed admission and deterministic checks alone are not new to \system{}. CaMeL~\cite{debenedetti2025camel} separates trusted control flow from untrusted data and applies capabilities to constrain tool use. FIDES~\cite{costa2025fides} propagates information-flow labels and enforces security policies within agent workflows, including tool mediation. IsolateGPT~\cite{wu2024isolategpt} isolates application components and restricts their collaboration. These works establish that deterministic policy enforcement and isolation protect agent systems. \system{} explores authorization at an existing local MCP \texttt{stdio} boundary, coupled with confinement of the corresponding server process.
+
+\subsection{Process Sandboxes and Virtualization}
+Docker, gVisor~\cite{gvisor}, and Firecracker~\cite{agache2020firecracker} isolate execution environments at different layers and with different deployment trade-offs; no universal latency ranking follows from their architectures. AgentBound~\cite{buehler2025agentbound} provides policy-based containment for existing MCP servers without requiring changes to their code, demonstrating that transparent server isolation is not unique to \system{}. Sandlock~\cite{sandlock} provides unprivileged Linux process confinement using Landlock, Seccomp, and related mechanisms, and its ecosystem includes MCP-facing integrations. Our evaluated combination focuses on wrapping an existing persistent local server and verifying independently issued, per-call signed arguments at the protocol boundary.
+
+\subsection{Cryptographic Receipts and MCP Integrity}
+The individual Internet-Drafts ACTA~\cite{farley2025acta} and MCPS~\cite{sharif2025mcps} describe signed decision receipts and a cryptographic MCP envelope, respectively; neither is an adopted IETF standard at the time of writing. The individual Internet-Draft on per-call proof for local tool invocation~\cite{lee2026localproof} specifically defines short-lived, single-use proofs bound to MCP \texttt{stdio} tool names and arguments, mediated by an external Call Authority. Unlike the tool-server-side verification obligation described there, \system{} verifies receipts in an interposed broker without modifying existing servers; its additional kernel confinement is a separate implementation contribution. \system{} combines signed per-invocation authorization with broker-mediated \texttt{stdio} execution and Linux process confinement.
+
+\begin{table}[t]
+\renewcommand{\arraystretch}{0.9}
+\centering
+\caption{Architectural capability comparison. Systems protect different trust boundaries and are not compared via matched performance benchmarks. Legend: $\checkmark$ Documented feature; $\sim$ Partial or ecosystem integration; -- Not primary focus or unverified. \emph{Protocol Wire-Gate} denotes direct interposition on tool communication streams.}
+\label{tab:comparison}
+\scriptsize
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{System / Architecture} & \textbf{Data-Flow} & \textbf{Process} & \textbf{Crypto} & \textbf{Protocol} \\
+& \textbf{Control} & \textbf{Sandbox} & \textbf{Receipts} & \textbf{Wire-Gate} \\
+\midrule
+AgentCap~\cite{suresh2026agentcap}        & $\checkmark$ & -- & $\checkmark$ & $\checkmark$ \\
+ToolFence~\cite{li2026toolfence}          & $\checkmark$ & -- & -- & -- \\
+CaMeL~\cite{debenedetti2025camel}         & $\checkmark$ & -- & -- & -- \\
+FIDES~\cite{costa2025fides}               & $\checkmark$ & -- & -- & $\checkmark$ \\
+IsolateGPT~\cite{wu2024isolategpt}        & $\checkmark$ & $\checkmark$ & -- & -- \\
+AgentBound~\cite{buehler2025agentbound}   & -- & $\checkmark$ & -- & $\sim$ \\
+Sandlock~\cite{sandlock}                  & -- & $\checkmark$ & -- & $\sim$ \\
+ACTA~\cite{farley2025acta}                & -- & -- & $\checkmark$ & -- \\
+MCPS~\cite{sharif2025mcps}                & -- & -- & $\checkmark$ & $\checkmark$ \\
+LocalProof~\cite{lee2026localproof}       & -- & -- & $\checkmark$ & $\checkmark$ \\
+\midrule
+\textbf{\system{} (Ours)}                 & -- & $\checkmark$ & $\checkmark$ & $\checkmark$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+\system{} provides a practical enforcement point between a local MCP client and a persistent tool-server process. Its policy-only mode constrains tool selection and execution resources; its cryptographic mode enforces independently authorized Ed25519 capability receipts and single-use nonce claims, backed by Linux Landlock and Seccomp-BPF process confinement. On an official Node.js filesystem server, median round-trip overhead is $184.9\,\mu\text{s}$ in Mode~1 and $442.0\,\mu\text{s}$ in Mode~2, excluding external authorization.
+
+Controlled evaluations demonstrate broker rejection of constructed unauthorized requests, pinned tool-definition filtering, nonce-ledger crash behavior, and Linux confinement against selected attack primitives. The exploratory live-model pilot did not elicit out-of-scope writes. A separate AgentDojo integration exercised policy-gated tool admission but recorded no successful injected attack in either baseline or Mode~2 across 120 matched traces per configuration; it therefore provides no differential live attack-prevention result. Its coarse simulated policy substantially reduced legitimate task utility. Establishing broader live-agent security benefits while preserving utility requires matched baseline-successful attack scenarios and more expressive, independently authorized policies.
+
+{\scriptsize
+\sloppy
+\bibliographystyle{plain}
+\makeatletter
+\renewenvironment{thebibliography}[1]{%
+  \section*{\refname}%
+  \@mkboth{\MakeUppercase\refname}{\MakeUppercase\refname}%
+  \list{\@biblabel{\@arabic\c@enumiv}}%
+       {\settowidth\labelwidth{\@biblabel{#1}}%
+        \leftmargin\labelwidth
+        \advance\leftmargin\labelsep
+        \setlength{\itemsep}{0pt}%
+        \setlength{\parsep}{0pt}%
+        \setlength{\parskip}{0pt}%
+        \@openbib@code
+        \usecounter{enumiv}%
+        \let\p@enumiv\@empty
+        \renewcommand\theenumiv{\@arabic\c@enumiv}}%
+  \sloppy
+  \clubpenalty4000
+  \@clubpenalty \clubpenalty
+  \widowpenalty4000%
+  \sfcode`\.\@m}
+  {\def\@noitemerr
+    {\@latex@warning{Empty `thebibliography' environment}}%
+  \endlist}
+\makeatother
+\bibliography{references}
+}
+
+\end{document}

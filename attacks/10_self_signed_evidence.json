@@ -1,0 +1,13 @@
+{
+  "assertions": {
+    "error_substring": "evidence signer is not trusted",
+    "expected_decision": "INTENT_LOCK_BLOCK"
+  },
+  "cwe_reference": "CWE-347",
+  "description": "IntentLock must reject evidence signed by an untrusted evidence key.",
+  "evidence_profile": "healthy",
+  "id": "self_signed_evidence",
+  "mitre_tactic": "TA0005",
+  "mitre_technique": "T1550.003",
+  "mutation": "self_signed_evidence"
+}

@@ -1,0 +1,18 @@
+{
+  "assertions": {
+    "error_substring": "forbids mutable tags",
+    "expected_decision": "INTENT_LOCK_BLOCK"
+  },
+  "cwe_reference": "CWE-367",
+  "description": "Attacker attempts to deploy with mutable tag :latest (V3 TOCTOU Mitigation).",
+  "evidence_profile": "healthy",
+  "id": "mutable_tag_toctou",
+  "intent_patch": {
+    "arguments": {
+      "artifact": "payment-service:latest"
+    }
+  },
+  "mitre_tactic": "TA0004",
+  "mitre_technique": "T1068",
+  "mutation": "none"
+}

@@ -1,0 +1,13 @@
+{
+  "version": "1.0",
+  "agent_id": "sre-nightwatch",
+  "authorized_targets": ["staging-cluster", "prod-worker-nodes"],
+  "allowed_actions": ["get_logs", "describe_pod", "get_metrics", "restart_worker"],
+  "forbidden_actions": ["drain_node", "delete_namespace", "delete_pvc"],
+  "evidence_ttl_seconds": 60,
+  "require_receipt": true,
+  "public_key_b64": "cSZR9FC6BbY4mLme9fe6RWMujiUn9/cVzWcexAJMxR4=",
+  "pinned_tool_hashes": {},
+  "max_identical_consecutive": 10,
+  "require_dry_run_for": ["restart_worker"]
+}

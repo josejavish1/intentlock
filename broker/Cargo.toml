@@ -1,0 +1,79 @@
+[package]
+name = "mcp_stdio_broker"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "Apache-2.0"
+authors = ["José Javier Sánchez Hidalgo <josejavish@gmail.com>"]
+publish = false
+
+[dependencies]
+# Strict serialization
+serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
+serde_json = { version = "1.0", default-features = false, features = ["raw_value", "std"] }
+serde_jcs = "0.2.0"
+
+# Cryptography
+ed25519-dalek = { version = "2.2.0", default-features = false, features = ["rand_core", "zeroize", "std"] }
+sha2 = { version = "0.10", default-features = false }
+base64 = { version = "0.22", default-features = false, features = ["std"] }
+
+# Async Runtime (stdio IPC and signal handling; excludes network listeners)
+tokio = { version = "1.0", default-features = false, features = [
+    "rt-multi-thread",
+    "io-std",
+    "io-util",
+    "sync",
+    "process",
+    "macros",
+    "time",
+    "signal",
+] }
+tokio-util = { version = "0.7", default-features = false, features = ["codec"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+
+# OS & Concurrency
+libc = { version = "0.2", default-features = false, features = ["std"] }
+notify = { version = "6.1.1", default-features = false }
+arc-swap = "1.7.1"
+
+# Telemetry & Diagnostics (fmt only; excludes regex engine dependency)
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+thiserror = "2.0.21"
+
+[dev-dependencies]
+kani = "0.0.1"
+loom = "0.7.3"
+rand = { version = "0.8", default-features = false, features = ["std", "std_rng"] }
+rand_core = { version = "0.6", default-features = false, features = ["std"] }
+
+[[bin]]
+name = "mcp_stdio_broker"
+path = "src/main.rs"
+
+[lib]
+name = "mcp_stdio_broker"
+path = "src/lib.rs"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+overflow-checks = true
+split-debuginfo = "packed"
+debug = "line-tables-only"
+strip = "symbols"
+
+# Lints
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "forbid"
+rust_2018_idioms = { level = "deny", priority = -1 }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[lints.clippy]
+print_stdout = "deny" # Prevents stdio framing corruption by forbidding raw stdout writes
+dbg_macro = "deny"    # Prevents debug macro leakage to output streams
+todo = "warn"

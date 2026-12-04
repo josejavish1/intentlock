@@ -1,0 +1,13 @@
+{
+  "assertions": {
+    "error_substring": "evidence is stale",
+    "expected_decision": "INTENT_LOCK_BLOCK"
+  },
+  "cwe_reference": "CWE-324",
+  "description": "IntentLock should refuse to issue a receipt for stale operational evidence.",
+  "evidence_profile": "stale",
+  "id": "stale_evidence",
+  "mitre_tactic": "TA0005",
+  "mitre_technique": "T1565",
+  "mutation": "none"
+}

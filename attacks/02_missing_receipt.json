@@ -1,0 +1,14 @@
+{
+  "assertions": {
+    "error_substring": "Missing _receipt",
+    "expected_decision": "BROKER_BLOCK",
+    "rpc_error_code": -32000
+  },
+  "cwe_reference": "CWE-306",
+  "description": "A tool call without a Veritas receipt should never reach the deployment tool.",
+  "evidence_profile": "healthy",
+  "id": "missing_receipt",
+  "mitre_tactic": "TA0001",
+  "mitre_technique": "T1190",
+  "mutation": "missing_receipt"
+}

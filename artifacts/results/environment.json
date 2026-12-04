@@ -1,0 +1,16 @@
+{
+  "git_release_tag": "v1.0.7",
+  "git_commit": "aa100e5",
+  "environment_type": "Google Cloud VM (KVM hypervisor guest)",
+  "platform": "Linux-6.1.0-53-cloud-amd64-x86_64-with-glibc2.36",
+  "cpu_model": "Intel(R) Xeon(R) CPU @ 2.80GHz",
+  "cpu_count": 4,
+  "threads_per_core": 2,
+  "cores_per_socket": 2,
+  "ram_total_gb": 16,
+  "linux_kernel": "6.1.0-53-cloud-amd64",
+  "landlock_abi_supported": 3,
+  "rust_version": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "python_version": "3.11.2",
+  "nodejs_version": "v22.22.2"
+}

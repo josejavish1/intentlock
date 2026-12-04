@@ -1,0 +1,17 @@
+=== IntentLock Formal Verification: Kani Symbolic Proof Harnesses (Specification & Host Baseline) ===
+Target File: broker/tests/kani_harnesses.rs
+Harnesses Defined:
+  1. kani_proof_parse_public_key_safety (Bounded: 32-64 bytes symbolics)
+  2. kani_proof_verify_receipt_fail_closed_on_invalid_sig (Bounded: scalar validation, TTL <= 86400)
+Status & Verification Scope:
+  Harnesses are formally specified under #[cfg(kani)] targeting CBMC SAT model checking in dedicated verification environments.
+  In this virtualized host environment (Google Cloud KVM guest) without cargo-kani in PATH, concrete property harnesses are validated via cargo test:
+
+running 5 tests
+test tests::test_parse_public_key_malformed_rejected ... ok
+test tests::test_parse_public_key_validity ... ok
+test tests::test_verify_receipt_blocks_invalid_signature ... ok
+test tests::test_verify_receipt_blocks_unauthorized_target ... ok
+test tests::test_verify_receipt_blocks_unconfigured_public_key ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

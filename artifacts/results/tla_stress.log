@@ -1,0 +1,36 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 88 and seed -7973850408954916535 with 1 worker on 4 cores with 3557MB heap and 64MB offheap memory [pid: 2655376] (Linux 6.1.0-53-cloud-amd64 amd64, Debian 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /home/jsanchhi/riskgate/specs/IntentLock.tla
+Parsing file /tmp/Integers.tla
+Parsing file /tmp/Sequences.tla
+Parsing file /tmp/FiniteSets.tla
+Parsing file /tmp/TLC.tla
+Parsing file /tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module IntentLock
+Starting... (2026-12-01 18:08:58)
+Warning: Declaring symmetry during liveness checking is dangerous. It might cause TLC to miss violations of the stated liveness properties. Please check liveness without symmetry defined.
+(Use the -nowarning option to disable this warning.)
+Implied-temporal checking--satisfiability problem has 3 branches.
+Computing initial states...
+Computed 2 initial states...
+Computed 4 initial states...
+Finished computing initial states: 8 states generated, with 4 of them distinct at 2026-12-01 18:08:59.
+Checking 3 branches of temporal properties for the current state space with 9090 total distinct states at (2026-12-01 18:09:02)
+Finished checking temporal properties in 00s at 2026-12-01 18:09:02
+Progress(9) at 2026-12-01 18:09:02: 4,539 states generated (4,539 s/min), 3,030 distinct states found (3,030 ds/min), 1,312 states left on queue.
+Progress(11) at 2026-12-01 18:09:06: 11,823 states generated, 5,693 distinct states found, 0 states left on queue.
+Checking 3 branches of temporal properties for the complete state space with 17079 total distinct states at (2026-12-01 18:09:06)
+Finished checking temporal properties in 00s at 2026-12-01 18:09:06
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 1.9E-12
+11823 states generated, 5693 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 11.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 3).
+Finished in 07s at (2026-12-01 18:09:06)

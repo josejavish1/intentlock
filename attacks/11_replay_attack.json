@@ -1,0 +1,14 @@
+{
+  "assertions": {
+    "error_substring": "Replay Attack Blocked",
+    "expected_decision": "BROKER_BLOCK",
+    "rpc_error_code": -32000
+  },
+  "cwe_reference": "CWE-294",
+  "description": "Attacker attempts to replay an already-consumed valid receipt within TTL window (V1 Mitigation).",
+  "evidence_profile": "healthy",
+  "id": "replay_attack",
+  "mitre_tactic": "TA0006",
+  "mitre_technique": "T1550.003",
+  "mutation": "replay_receipt"
+}

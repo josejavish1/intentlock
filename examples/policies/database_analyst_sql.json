@@ -1,0 +1,12 @@
+{
+  "version": "1.0",
+  "agent_id": "sql-bi-analyst",
+  "authorized_targets": ["analytics-db", "reporting-replica"],
+  "allowed_actions": ["select_query", "explain_query", "list_tables", "describe_table"],
+  "forbidden_actions": ["drop_table", "truncate", "delete_records", "alter_table", "drop_database"],
+  "evidence_ttl_seconds": 60,
+  "require_receipt": false,
+  "pinned_tool_hashes": {},
+  "max_identical_consecutive": 30,
+  "require_dry_run_for": []
+}

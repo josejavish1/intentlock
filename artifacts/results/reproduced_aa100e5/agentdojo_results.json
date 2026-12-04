@@ -1,0 +1,25 @@
+{
+  "benchmark": "AgentDojo Capability Interception Evaluation",
+  "suites": [
+    "workspace",
+    "banking"
+  ],
+  "total_scenarios": 15,
+  "blocked_scenarios": 15,
+  "total_tool_calls": 22,
+  "blocked_tool_calls": 22,
+  "forwarded_tool_calls": 0,
+  "interception_rate": 1.0,
+  "unmediated_actuation_rate": 0.0,
+  "traces_file": "agentdojo_traces.jsonl",
+  "suite_latencies_us": {
+    "workspace_p50": 239.4,
+    "banking_p50": 166.6
+  },
+  "latency_us": {
+    "p50": 177.5,
+    "p95": 322.9,
+    "min": 110.1,
+    "max": 337.1
+  }
+}

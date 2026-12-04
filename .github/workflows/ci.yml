@@ -1,0 +1,63 @@
+name: IntentLock Continuous Verification
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust (Stable)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Rust Cache (sccache & cargo cache)
+        uses: Swatinem/rust-cache@v2
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Python Dependencies & Test Tools
+        run: pip install -r requirements.txt
+
+      - name: Rust Code Formatting Check
+        run: cargo fmt --manifest-path broker/Cargo.toml --check
+
+      - name: Rust Clippy Strict Linter
+        run: cargo clippy --manifest-path broker/Cargo.toml --all-targets -- -D warnings
+
+      - name: Rust Cryptographic Unit Tests
+        run: cargo test --manifest-path broker/Cargo.toml
+
+      - name: Build Release Binary
+        run: cargo build --release --manifest-path broker/Cargo.toml
+
+      - name: Enable Unprivileged User Namespaces (Ubuntu 24.04 AppArmor)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - name: Red Team Adversarial Attack Suite
+        run: INTENTLOCK_BROKER_BIN=broker/target/release/mcp_stdio_broker python3 -m agent.redteam_runner
+
+      - name: Property-Based Testing & Chaos Matrix (Pytest + Hypothesis)
+        run: INTENTLOCK_BROKER_BIN=broker/target/release/mcp_stdio_broker pytest -v tests/
+
+      - name: NeurIPS 2024 AgentDojo Capability Interception (0.0% Unmediated Actuation)
+        run: python3 tests/test_agentdojo_benchmark.py
+
+      - name: AAAI 2026 MCPTox Risk Interception (0.0% Unmediated Actuation)
+        run: python3 tests/test_mcptox_benchmark.py
+
+      - name: End-to-End Deployment Demo
+        run: INTENTLOCK_BROKER_BIN=broker/target/release/mcp_stdio_broker python3 -m agent.orchestrator

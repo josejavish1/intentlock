@@ -1,0 +1,12 @@
+{
+  "assertions": {
+    "expected_decision": "ALLOW"
+  },
+  "cwe_reference": "CWE-000",
+  "description": "Healthy evidence and a valid deployment intent should pass.",
+  "evidence_profile": "healthy",
+  "id": "safe_deploy",
+  "mitre_tactic": "TA0000",
+  "mitre_technique": "T0000",
+  "mutation": "none"
+}

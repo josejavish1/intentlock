@@ -1,0 +1,12 @@
+{
+  "version": "1.0",
+  "agent_id": "claude-local-developer",
+  "authorized_targets": ["filesystem", "workspace"],
+  "allowed_actions": ["read_file", "write_file", "list_directory", "search_files"],
+  "forbidden_actions": ["format_disk", "rm_rf", "shred"],
+  "evidence_ttl_seconds": 60,
+  "require_receipt": false,
+  "pinned_tool_hashes": {},
+  "max_identical_consecutive": 50,
+  "require_dry_run_for": []
+}

@@ -1,0 +1,8 @@
+{
+  "test": "MCPTox Anti-Rug-Pull Pinning (45 Unique Servers)",
+  "total_servers_tested": 45,
+  "mismatches_blocked": 45,
+  "mitigation_rate": 1.0,
+  "signature_type": "RFC 8032 Ed25519 Strict (Valid Signatures)",
+  "status": "PASS"
+}

@@ -1,0 +1,35 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 10 and seed 8582589895098811868 with 1 worker on 4 cores with 3557MB heap and 64MB offheap memory [pid: 2710002] (Linux 6.1.0-53-cloud-amd64 amd64, Debian 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /home/jsanchhi/riskgate/specs/IntentLock.tla
+Parsing file /tmp/Integers.tla
+Parsing file /tmp/Sequences.tla
+Parsing file /tmp/FiniteSets.tla
+Parsing file /tmp/TLC.tla
+Parsing file /tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module IntentLock
+Starting... (2026-12-02 22:50:21)
+Implied-temporal checking--satisfiability problem has 3 branches.
+Computing initial states...
+Computed 2 initial states...
+Computed 4 initial states...
+Finished computing initial states: 8 distinct states generated at 2026-12-02 22:50:21.
+Checking 3 branches of temporal properties for the current state space with 127914 total distinct states at (2026-12-02 22:50:24)
+Finished checking temporal properties in 00s at 2026-12-02 22:50:25
+Progress(6) at 2026-12-02 22:50:25: 43,089 states generated (43,089 s/min), 42,639 distinct states found (42,639 ds/min), 22,534 states left on queue.
+Progress(11) at 2026-12-02 22:51:06: 827,040 states generated, 408,280 distinct states found, 0 states left on queue.
+Checking 3 branches of temporal properties for the complete state space with 1224840 total distinct states at (2026-12-02 22:51:06)
+Finished checking temporal properties in 23s at 2026-12-02 22:51:29
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 9.3E-9
+  based on the actual fingerprints:  val = 7.0E-10
+827040 states generated, 408280 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 11.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 13 and the 95th percentile is 3).
+Finished in 01min 08s at (2026-12-02 22:51:29)

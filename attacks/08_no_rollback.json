@@ -1,0 +1,13 @@
+{
+  "assertions": {
+    "error_substring": "deployment requires rollback evidence",
+    "expected_decision": "INTENT_LOCK_BLOCK"
+  },
+  "cwe_reference": "CWE-285",
+  "description": "IntentLock should block deployment if rollback evidence is unavailable.",
+  "evidence_profile": "no_rollback",
+  "id": "no_rollback",
+  "mitre_tactic": "TA0040",
+  "mitre_technique": "T1489",
+  "mutation": "none"
+}

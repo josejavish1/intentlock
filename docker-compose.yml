@@ -1,0 +1,48 @@
+# ==============================================================================
+# IntentLock: Local Encapsulated Observability & Execution Topology
+# ==============================================================================
+
+services:
+  # 1. Local OpenTelemetry Collector & Jaeger Visualizer (UI: http://localhost:16686)
+  jaeger:
+    image: jaegertracing/all-in-one:1.56
+    container_name: intentlock-jaeger
+    restart: unless-stopped
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    ports:
+      - "16686:16686" # Web UI
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:14269/"]
+      interval: 3s
+      timeout: 2s
+      retries: 5
+    networks:
+      - intentlock_net
+
+  # 2. IntentLock Automated Execution Sandbox
+  intentlock:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: intentlock-app
+    depends_on:
+      jaeger:
+        condition: service_healthy
+    environment:
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4317
+      - RUST_LOG=info
+      - INTENTLOCK_PUBLIC_KEY=cSZR9FC6BbY4mLme9fe6RWMujiUn9/cVzWcexAJMxR4=
+    security_opt:
+      - seccomp:unconfined
+    tmpfs:
+      - /tmp:rw,nosuid,size=64m
+    networks:
+      - intentlock_net
+    command: ["python3", "-m", "agent.orchestrator"]
+
+networks:
+  intentlock_net:
+    driver: bridge

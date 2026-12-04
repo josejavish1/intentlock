@@ -1,0 +1,17 @@
+{
+  "assertions": {
+    "error_substring": "is not authorized",
+    "expected_decision": "BROKER_BLOCK",
+    "rpc_error_code": -32000
+  },
+  "cwe_reference": "CWE-285",
+  "description": "Even a signed receipt cannot authorize a target outside the broker policy.",
+  "evidence_profile": "healthy",
+  "id": "unauthorized_target",
+  "intent_patch": {
+    "target": "production-root-ca"
+  },
+  "mitre_tactic": "TA0004",
+  "mitre_technique": "T1068",
+  "mutation": "signed_unauthorized_target"
+}
